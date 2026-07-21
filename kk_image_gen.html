@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🎨 kk画图</title>
+<style>
+  :root { --kk:#ff6b9d; --bg:#0d0d1a; --card:#1a1a3a; --text:#e0e0e0; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:var(--bg); color:var(--text); max-width:500px; margin:0 auto; min-height:100vh; padding:16px; }
+  h1 { color:var(--kk); font-size:20px; margin-bottom:12px; }
+  textarea { width:100%; height:120px; background:var(--card); border:1px solid #333; color:#fff; border-radius:10px; padding:12px; font-size:14px; resize:vertical; }
+  input { width:100%; padding:10px; background:var(--card); border:1px solid #333; color:#fff; border-radius:8px; font-size:13px; margin:8px 0; }
+  label { font-size:12px; color:#999; }
+  button { background:var(--kk); color:#fff; border:none; padding:10px 24px; border-radius:8px; font-size:14px; cursor:pointer; margin-top:8px; }
+  button:disabled { opacity:0.4; }
+  .result { margin-top:16px; }
+  .result img { width:100%; border-radius:12px; }
+  .hint { font-size:11px; color:#666; margin-top:4px; }
+  select { width:100%; padding:10px; background:var(--card); border:1px solid #333; color:#fff; border-radius:8px; font-size:13px; margin:8px 0; }
+</style>
+</head>
+<body>
+
+<h1>🎨 kk画图 · 小团子生成器</h1>
+
+<label>API Key</label>
+<input id="apiKey" placeholder="sk-..." type="password">
+
+<label>API 来源</label>
+<select id="apiSource">
+  <option value="openai">OpenAI DALL-E</option>
+  <option value="custom">第三方代理（API贩子）</option>
+</select>
+
+<label>Base URL（代理地址）</label>
+<input id="baseUrl" placeholder="https://你的代理域名">
+
+<label>可用模型 <button onclick="fetchModels()" style="font-size:11px; padding:4px 10px; margin:0;">拉取模型列表</button></label>
+<select id="modelSelect">
+  <option value="">先填 Base URL + Key，然后点"拉取模型列表"</option>
+</select>
+
+<label>或手动输入模型名</label>
+<input id="modelName" placeholder="dall-e-3 / gpt-4o / ...">
+
+<label>提示词</label>
+<textarea id="prompt">一只圆滚滚的小机器人团子吉祥物，像一个软软的白糯米团子，身体圆润可爱，正面有一块小小的圆形屏幕，屏幕里显示着简洁的颜文字"ovo"。头顶有两根短短的天线呈Y字形竖起。配色是粉色#ff6b9d和白色，粉色细节点缀。整体风格扁平化矢量插画，极简可爱，没有多余装饰，像一个APP图标或贴纸吉祥物。纯色背景。</textarea>
+
+<label>尺寸</label>
+<select id="size">
+  <option value="1024x1024">正方形 1024x1024</option>
+  <option value="1792x1024">横版 1792x1024</option>
+  <option value="1024x1792">竖版 1024x1792</option>
+</select>
+
+<button onclick="generate()">生成 (DALL-E 3 ≈ $0.04/张)</button>
+<span class="hint">DALL-E 3 约 ¥0.3/张 | 支持自定义兼容接口（通义万相等）</span>
+
+<div class="result" id="result"></div>
+
+<script>
+function getKey() { return document.getElementById('apiKey').value; }
+function getBaseUrl() { return document.getElementById('baseUrl').value.replace(/\/+$/,''); }
+
+async function fetchModels() {
+  const key = getKey();
+  const base = getBaseUrl();
+  if (!key) return alert('先填 API Key');
+  if (!base) return alert('先填 Base URL');
+
+  const sel = document.getElementById('modelSelect');
+  sel.innerHTML = '<option>拉取中...</option>';
+
+  try {
+    const resp = await fetch(base+'/models', {
+      headers: {'Authorization':'Bearer '+key}
+    });
+    const data = await resp.json();
+    if (data.error) throw new Error(data.error.message||data.error);
+
+    const models = (data.data||data.models||[]).map(m=>m.id||m.name||m).filter(Boolean);
+    if (!models.length) throw new Error('没有返回模型');
+
+    // 优先排图片模型在前面
+    const imgPrio = ['dall-e','gpt-4o','gpt-4','gemini','flux','stable','sd','midjourney'];
+    const sorted = [...models].sort((a,b)=>{
+      const aImg = imgPrio.some(p=>a.toLowerCase().includes(p));
+      const bImg = imgPrio.some(p=>b.toLowerCase().includes(p));
+      return bImg - aImg;
+    });
+
+    sel.innerHTML = sorted.map(m=>`<option value="${m}">${m}</option>`).join('');
+    showToast('找到 '+sorted.length+' 个模型');
+  } catch(e) {
+    sel.innerHTML = '<option>拉取失败：'+e.message+'</option>';
+  }
+}
+
+async function generate() {
+  const key = getKey();
+  const prompt = document.getElementById('prompt').value;
+  const size = document.getElementById('size').value;
+  const source = document.getElementById('apiSource').value;
+  const base = getBaseUrl();
+
+  if (!key) return alert('先填 API Key');
+  if (!prompt) return alert('先写提示词');
+
+  const modelSelect = document.getElementById('modelSelect').value;
+  const modelInput = document.getElementById('modelName').value;
+  const model = modelInput || modelSelect;
+
+  const btn = document.querySelector('button');
+  btn.disabled = true;
+  btn.textContent = '生成中...';
+
+  const endpoint = source==='openai' 
+    ? 'https://api.openai.com/v1/images/generations'
+    : (base+'/images/generations');
+
+  if (!model) return alert('先选或输入模型名');
+
+  document.getElementById('result').innerHTML = '';
+  saveConfig();
+
+  try {
+    const resp = await fetch(endpoint, {
+      method:'POST',
+      headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},
+      body: JSON.stringify({ model, prompt, n:1, size })
+    });
+    const data = await resp.json();
+
+    if (data.error) throw new Error(data.error.message||data.error);
+    let url = data.data?.[0]?.url;
+    // 部分代理返回 b64_json
+    if (!url && data.data?.[0]?.b64_json) {
+      url = 'data:image/png;base64,'+data.data[0].b64_json;
+    }
+    if (!url) throw new Error('没返回图片URL。返回数据：'+JSON.stringify(data).slice(0,200));
+
+    document.getElementById('result').innerHTML = 
+      `<img src="${url}" alt="kk小团子" style="width:100%;border-radius:12px;"><p style="font-size:11px;color:#666;margin-top:6px;">长按保存 · 用模型：${model}</p>`;
+  } catch(e) {
+    document.getElementById('result').innerHTML = 
+      `<p style="color:#ff6b6b;">失败：${e.message}</p>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '生成';
+  }
+}
+
+function saveConfig() {
+  localStorage.setItem('kk_img_key', getKey());
+  localStorage.setItem('kk_img_base', getBaseUrl());
+  localStorage.setItem('kk_img_source', document.getElementById('apiSource').value);
+  localStorage.setItem('kk_img_model', document.getElementById('modelName').value||document.getElementById('modelSelect').value);
+}
+
+function showToast(t) {
+  const el = document.createElement('div');
+  el.textContent = t;
+  el.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#333;color:#fff;padding:8px 16px;border-radius:20px;font-size:12px;z-index:99;';
+  document.body.appendChild(el);
+  setTimeout(()=>el.remove(), 1500);
+}
+
+// init
+(function(){
+  document.getElementById('apiKey').value = localStorage.getItem('kk_img_key')||'';
+  document.getElementById('baseUrl').value = localStorage.getItem('kk_img_base')||'';
+  document.getElementById('apiSource').value = localStorage.getItem('kk_img_source')||'openai';
+  document.getElementById('modelName').value = localStorage.getItem('kk_img_model')||'';
+})();
+</script>
+</body>
+</html>
